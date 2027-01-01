@@ -13,6 +13,7 @@
   function poner(titulo, partes, boton, al) {
     $('titulo').textContent = titulo; var c = $('cuerpo'); c.textContent = ''; $('error').textContent = '';
     (partes || []).forEach(function (x) {
+      if (!x) return;
       if (typeof x === 'string') { var p = document.createElement('p'); p.textContent = x; c.appendChild(p); }
       else if (Array.isArray(x)) { var ol = document.createElement('ol'); x.forEach(function (y) { var li = document.createElement('li'); li.textContent = y; ol.appendChild(li); }); c.appendChild(ol); }
       else c.appendChild(x);
@@ -32,18 +33,30 @@
     var n = ['Los avisos de IMPERIA llegan a este celular.', iphone ? 'No borres este icono: si lo quitas, dejan de llegar.' : 'Tu app sigue en el mismo lugar de siempre. Ya puedes cerrar esta página.'];
     poner('Notificaciones activadas', n);
   }
-  function pegar() {
+  function pegar(nota) {
     var i = document.createElement('input'); i.placeholder = 'Pega aquí el enlace'; i.setAttribute('aria-label', 'Enlace de activación');
-    poner('Falta tu enlace', ['Abre la app de IMPERIA, toca la campana y luego «Activar en este celular». Copia el enlace y pégalo aquí.', i], 'Continuar', function () {
+    poner(nota ? 'Pide un enlace nuevo' : 'Falta tu enlace', [nota, 'Abre la app de IMPERIA, toca la campana y luego «Activar en este celular». Copia el enlace y pégalo aquí.', i], 'Continuar', function () {
       var q = i.value.indexOf('?'), n = leer(q >= 0 ? i.value.trim().slice(q) : ''); if (!n.s || !n.t) { error('Ese enlace no es el de activación.'); return; } d = n; empezar();
     });
   }
+  /* iPhone: pasos para poner el icono. El enlace también se puede copiar, por si no aparece la brújula o el icono no lo conserva. */
+  function instalar() {
+    var c = document.createElement('button'), url = location.origin + location.pathname + '?s=' + d.s + '&t=' + d.t; c.type = 'button'; c.style.cssText = 'background:#141417;border:1px solid #3139C4'; c.textContent = 'Copiar mi enlace';
+    c.onclick = function () {
+      var mal = function () { var i = document.createElement('input'); i.readOnly = true; i.value = url; i.setAttribute('aria-label', 'Tu enlace'); c.replaceWith(i); i.focus(); i.select(); };
+      try { navigator.clipboard.writeText(url).then(function () { c.textContent = 'Enlace copiado'; }, mal); } catch (e) { mal(); }
+    };
+    poner('Agrega IMPERIA Avisos a tu iPhone', ['Apple solo permite notificaciones a lo que está en la pantalla de inicio. Es una sola vez:',
+      ['Si ves una brújula abajo a la derecha, tócala para abrir esta página en Safari.', 'En Safari toca Compartir (el cuadro con la flecha hacia arriba). Si no lo ves, toca primero los tres puntos.', 'Elige «Agregar a Inicio». Si aparece «Abrir como app web», déjalo encendido. Toca «Agregar».', 'Cierra Safari, abre el icono nuevo «IMPERIA Avisos» y toca «Activar notificaciones».'],
+      '¿No ves la brújula? Copia tu enlace y pégalo en Safari.', c, 'Necesitas iOS 16.4 o más reciente.',
+      instalada ? '¿Ya abriste esto desde el icono «IMPERIA Avisos»? Entonces ve a Ajustes → Notificaciones → IMPERIA Avisos, enciéndelas y vuelve a abrir el icono.' : '']);
+  }
   function empezar() {
-    if (iphone && !instalada) {
-      poner('Agrega IMPERIA Avisos a tu iPhone', ['Apple solo permite notificaciones a lo que está en la pantalla de inicio. Es una sola vez:', ['Abre esta página en Safari.', 'Toca Compartir (el cuadro con la flecha hacia arriba).', 'Elige «Agregar a Inicio» y luego «Agregar».', 'Abre el icono nuevo «IMPERIA Avisos» y toca «Activar».'], 'Necesitas iOS 16.4 o más reciente.']); return;
-    }
-    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { poner('Este navegador no puede recibir notificaciones', [iphone ? 'Actualiza tu iPhone a iOS 16.4 o más reciente.' : 'Abre este mismo enlace en Chrome.']); return; }
-    if (Notification.permission === 'denied') { poner('Las notificaciones están bloqueadas', [iphone ? 'Ve a Ajustes → Notificaciones → IMPERIA Avisos y enciéndelas. Luego vuelve a abrir este icono.' : 'Toca el candado junto a la dirección de esta página → Permisos → Notificaciones → Permitir. Luego vuelve a cargarla.']); return; }
+    if (iphone && !instalada) { instalar(); return; }
+    /* El navegador que se abre dentro de otra app de inicio dice que está instalado, pero no da notificaciones: también ahí se muestran los pasos. */
+    if (iphone && (!('PushManager' in window) || !('Notification' in window) || Notification.permission === 'denied')) { instalar(); return; }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { poner('Este navegador no puede recibir notificaciones', [iphone ? 'Abre este mismo enlace en Safari.' : 'Abre este mismo enlace en Chrome.']); return; }
+    if (Notification.permission === 'denied') { poner('Las notificaciones están bloqueadas', ['Toca el candado junto a la dirección de esta página → Permisos → Notificaciones → Permitir. Luego vuelve a cargarla.']); return; }
     poner('Un momento…', []);
     Promise.all([pedir({ que: 'info', t: d.t }), navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; })]).then(function (r) {
       var llave = bytes(r[0].llave), reg = r[1];
@@ -58,7 +71,10 @@
             .then(function () { try { localStorage.setItem('activo', '1'); } catch (e) {} listo(); });
         }).then(null, function (e) { error(e.claro || e.message === RED ? e.message : 'Tu celular no pudo activar las notificaciones. Intenta de nuevo.'); });
       });
-    }, function (e) { poner('No se pudo abrir', [e.claro || e.message === RED ? e.message : RED], 'Reintentar', empezar); });
+    }, function (e) {
+      if (/venció/.test(e.message)) { pegar(e.message); return; }      // el enlace venció: se puede pegar uno nuevo aquí mismo, sin volver a poner el icono
+      poner('No se pudo abrir', [e.claro ? e.message : RED], 'Reintentar', empezar);
+    });
   }
 
   if (d.u) { poner(d.x || 'IMPERIA', d.y ? [d.y] : []); $('abrir').href = d.u; $('abrir').classList.remove('oculto'); return; }     // se tocó una notificación en iPhone
